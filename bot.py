@@ -2,7 +2,7 @@ import os
 import copy
 import re
 import telebot
-from telebot.types import Message, Update, BotCommand
+from telebot.types import Message, Update, BotCommand, MessageEntity
 from flask import Flask, request
 
 # ─── Config ───────────────────────────────────────────────────────────────
@@ -29,7 +29,7 @@ def cmd_start(msg: Message):
     bot.send_message(
         msg.chat.id,
         "🔗 <b>Welcome to Smart Link Replacer Bot!</b>\n\n"
-        "Yeh bot automatically aapke campaign links fit karega aur message ko attractive emojis ke sath design karega.\n\n"
+        "Yeh bot automatically aapke campaign links fit karega aur Telegram Tracking link smartly add karega.\n\n"
         "<b>👇 USE KARNE KA TARIQA:</b>\n"
         "<b>Step 1:</b> Menu (≡) se <code>/setid</code> select karein.\n"
         "<b>Step 2:</b> Apna naya Campaign ID (e.g. <b>225</b>) bhejein.\n"
@@ -84,13 +84,9 @@ def check_links(msg: Message):
         disable_web_page_preview=True
     )
 
-# ─── Ultimate Logic: Emojis + Links + Entity Protection ───────────────────
+# ─── Link Replacement & Smart Permanent Tracking Logic ────────────────────
 
-def smart_replace_and_beautify(text: str, entities: list, chat_id: int):
-    """
-    Yeh function UTF-16 offsets use karta hai (Telegram standard) taaki emoji add 
-    karne par bhi purane hyperlinks aur bold/italic formatting kabhi break na ho.
-    """
+def smart_replace_links(text: str, entities: list, chat_id: int):
     if not text:
         return text, entities
         
@@ -98,9 +94,9 @@ def smart_replace_and_beautify(text: str, entities: list, chat_id: int):
     text_utf16 = text.encode('utf-16-le')
     adjusted_entities = copy.deepcopy(entities) if entities else []
     
-    modifications = [] # Format: (telegram_offset, telegram_length, new_string)
+    modifications = []
     
-    # 1. URL Replacement Rule (Find raw URLs from entities)
+    # 1. Main, Track, aur Refer URLs ko replace karna
     if entities:
         url_entities = [e for e in entities if e.type == 'url']
         url_count = 0
@@ -109,14 +105,12 @@ def smart_replace_and_beautify(text: str, entities: list, chat_id: int):
             tg_offset = e.offset
             tg_length = e.length
             
-            # Read context safely using bytes
             start_byte = max(0, (tg_offset - 40) * 2)
             context_bytes = text_utf16[start_byte : tg_offset * 2]
             context = context_bytes.decode('utf-16-le', errors='ignore').lower()
             
             original_url = text_utf16[tg_offset * 2 : (tg_offset + tg_length) * 2].decode('utf-16-le', errors='ignore')
             
-            # Position-Locked Logic
             if url_count == 1: new_url = links['main'] if links['main'] else original_url
             elif 'track' in context: new_url = links['track'] if links['track'] else original_url
             elif 'refer' in context or 'campaign' in context: new_url = links['refer'] if links['refer'] else original_url
@@ -127,35 +121,8 @@ def smart_replace_and_beautify(text: str, entities: list, chat_id: int):
             if new_url != original_url:
                 modifications.append((tg_offset, tg_length, new_url))
                 
-    # 2. Smart Emoji Injection Rule (Line by Line)
-    # Regex line padhega, agar keyword match hua toh line ke start me emoji append karega.
-    for match in re.finditer(r'^(.+)$', text, flags=re.MULTILINE):
-        line = match.group(1)
-        lower_line = line.lower()
-        py_start = match.start()
-        
-        # Calculate exactly where this line starts in Telegram's offset standard
-        tg_offset = len(text[:py_start].encode('utf-16-le')) // 2
-        
-        emoji = ""
-        # Check Keywords
-        if any(word in lower_line for word in ["cashback", "₹", "earn", "rs", "rupee", "paisa"]):
-            emoji = "💸 "
-        elif any(word in lower_line for word in ["register", "task", "signup", "app"]):
-            emoji = "🚀 "
-        elif any(word in lower_line for word in ["refer", "invite", "friends"]):
-            emoji = "🎁 "
-        elif any(word in lower_line for word in ["track", "journey", "step"]):
-            emoji = "📊 "
-            
-        # Agar emoji fix hua aur us line me pehle se emoji nahi hai
-        if emoji and not line.strip().startswith(('💸', '🚀', '🎁', '📊', '🔥', '👉', '✨', '👇')):
-            modifications.append((tg_offset, 0, emoji))
-            
-    # Sort all modifications left-to-right to apply them sequentially
     modifications.sort(key=lambda x: x[0])
     
-    # Apply modifications strictly on UTF-16 bytes (100% safe for Telegram formatting)
     shift_tg = 0
     final_utf16 = text_utf16
     
@@ -167,11 +134,9 @@ def smart_replace_and_beautify(text: str, entities: list, chat_id: int):
         new_str_bytes = new_str.encode('utf-16-le')
         new_len_tg = len(new_str_bytes) // 2
         
-        # Swap the bytes
         final_utf16 = final_utf16[:byte_start] + new_str_bytes + final_utf16[byte_start + byte_len:]
         diff_tg = new_len_tg - tg_length
         
-        # Smartly shift entities (Formatting ko update karega bina tode)
         for ent in adjusted_entities:
             if ent.offset > (tg_offset + tg_length - 1):
                 ent.offset += diff_tg
@@ -181,6 +146,45 @@ def smart_replace_and_beautify(text: str, entities: list, chat_id: int):
         shift_tg += diff_tg
         
     final_text = final_utf16.decode('utf-16-le', errors='ignore')
+    
+    # 2. Smart Placement of Telegram Tracking Link
+    if "earnmediatracking" not in final_text.lower():
+        # Refer & Earn line dhoondhne ke liye regex logic
+        matches = list(re.finditer(r'(?im)^.*refer.*earn.*$', final_text))
+        
+        if matches:
+            # Agar mila toh us Refer line ke theek pehle add karo
+            insert_pos_py = matches[-1].start()
+            insert_text = "Telegram Tracking: https://t.me/earnmediatracking\n\n"
+        else:
+            # Agar nahi mila toh sabse end me add karo
+            insert_pos_py = len(final_text)
+            insert_text = "\n\nTelegram Tracking: https://t.me/earnmediatracking"
+            
+        # Convert insertion position to Telegram's UTF-16 offset format safely
+        insert_offset_tg = len(final_text[:insert_pos_py].encode('utf-16-le')) // 2
+        insert_len_tg = len(insert_text.encode('utf-16-le')) // 2
+        
+        # Modify the text string
+        final_text = final_text[:insert_pos_py] + insert_text + final_text[insert_pos_py:]
+        
+        # Shift purane entities jinki position ab aage badh gayi hai
+        for ent in adjusted_entities:
+            if ent.offset >= insert_offset_tg:
+                ent.offset += insert_len_tg
+                
+        # Link ko Clickable banane ke liye Entity add karna
+        url_str = "https://t.me/earnmediatracking"
+        url_in_insert_py_start = insert_text.find(url_str)
+        url_offset_in_insert_tg = len(insert_text[:url_in_insert_py_start].encode('utf-16-le')) // 2
+        
+        final_url_offset_tg = insert_offset_tg + url_offset_in_insert_tg
+        final_url_len_tg = len(url_str.encode('utf-16-le')) // 2
+        
+        adjusted_entities.append(
+            MessageEntity(type='url', offset=final_url_offset_tg, length=final_url_len_tg)
+        )
+
     return final_text, adjusted_entities
 
 def delete_original(msg: Message):
@@ -198,7 +202,7 @@ def process_and_send(msg: Message, is_media: bool = False, **kwargs):
     original_entities = msg.caption_entities if is_media else msg.entities
 
     # Process Final Text and Protected Formatting
-    cleaned_text, new_entities = smart_replace_and_beautify(original_text, original_entities, msg.chat.id)
+    cleaned_text, new_entities = smart_replace_links(original_text, original_entities, msg.chat.id)
 
     # Inline URL button remove logic
     reply_markup = msg.reply_markup
@@ -271,4 +275,4 @@ if __name__ == "__main__":
     
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
-    
+        
