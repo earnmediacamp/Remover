@@ -1,7 +1,7 @@
 import os
 import re
 import telebot
-from telebot.types import Message, Update
+from telebot.types import Message, Update, BotCommand
 from flask import Flask, request
 
 # ─── Config ───────────────────────────────────────────────────────────────
@@ -14,7 +14,6 @@ bot = telebot.TeleBot(BOT_TOKEN)
 app = Flask(__name__)
 
 # ─── In-Memory Storage for Links ──────────────────────────────────────────
-# Note: Render restart hone par yeh memory clear ho jayegi.
 USER_LINKS = {}
 
 def get_user_links(chat_id):
@@ -22,41 +21,54 @@ def get_user_links(chat_id):
         USER_LINKS[chat_id] = {"main": None, "track": None, "refer": None}
     return USER_LINKS[chat_id]
 
-# ─── Commands to Set Custom Links ─────────────────────────────────────────
+# ─── Bot Start & Step-by-Step Guide ───────────────────────────────────────
 
 @bot.message_handler(commands=["start"])
 def cmd_start(msg: Message):
     bot.send_message(
         msg.chat.id,
-        "🔗 <b>Smart Campaign Link Replacer Bot</b>\n\n"
-        "Message forward karo, aur main usme automatically aapke custom links fit kar dunga.\n\n"
-        "<b>Naya Campaign Set Karne Ke Liye:</b>\n"
-        "Sirf ID bhejein: <code>/setid 225</code>\n\n"
-        "Apne current links dekhne ke liye <code>/mylinks</code> bhejein.",
+        "🔗 <b>Welcome to Smart Link Replacer Bot!</b>\n\n"
+        "Yeh bot aapke forwarded messages mein automatically aapke campaign links set kar dega.\n\n"
+        "<b>👇 USE KARNE KA STEP-BY-STEP TARIQA:</b>\n\n"
+        "<b>Step 1:</b> Menu (≡) button par click karein aur <code>/setid</code> select karein.\n"
+        "<b>Step 2:</b> Bot aapse ID mangega, wahan sirf apna naya number (jaise <b>225</b>) type karke bhej dein.\n"
+        "<b>Step 3:</b> Ab apna message is bot ko forward kar dein.\n\n"
+        "✨ <i>Bas! Bot turant original links ko hata kar aapke naye links wahan fit kar dega.</i>",
         parse_mode="HTML",
     )
 
+# ─── Interactive Campaign ID Setup ────────────────────────────────────────
+
 @bot.message_handler(commands=["setid"])
-def set_campaign_id(msg: Message):
-    parts = msg.text.split(maxsplit=1)
-    if len(parts) < 2:
-        bot.reply_to(msg, "⚠️ Sahi format: `/setid 225`", parse_mode="Markdown")
+def ask_campaign_id(msg: Message):
+    sent_msg = bot.send_message(
+        msg.chat.id, 
+        "🔢 <b>Naya Campaign ID bhejein:</b>\n\n"
+        "Kripya sirf ID number type karein (Example: <i>225</i>)", 
+        parse_mode="HTML"
+    )
+    bot.register_next_step_handler(sent_msg, process_campaign_id)
+
+def process_campaign_id(msg: Message):
+    if not msg.text or msg.text.startswith('/'):
+        bot.send_message(msg.chat.id, "⚠️ Action cancel ho gaya. ID set karne ke liye wapas /setid dabayein.")
         return
     
-    camp_id = parts[1].strip()
+    camp_id = msg.text.strip()
     links = get_user_links(msg.chat.id)
     
-    # Main aur Refer mein ID lagega, par Tracking same rahega
+    # Links setup: Main & Refer dynamic, Track static
     links["main"] = f"{BASE_DOMAIN}/camp/c/?o={camp_id}"
     links["track"] = f"{BASE_DOMAIN}/tracking"
     links["refer"] = f"{BASE_DOMAIN}/camp/refer/?o={camp_id}"
     
     bot.reply_to(
         msg, 
-        f"✅ <b>Done! ID {camp_id} ke hisaab se links set ho gaye:</b>\n\n"
+        f"✅ <b>Success! ID '{camp_id}' ke liye links set ho gaye:</b>\n\n"
         f"🔹 <b>Main:</b> {links['main']}\n"
         f"📊 <b>Track:</b> {links['track']}\n"
-        f"🎁 <b>Refer:</b> {links['refer']}", 
+        f"🎁 <b>Refer:</b> {links['refer']}\n\n"
+        f"👉 <i>Ab aap apna message forward kar sakte hain!</i>", 
         parse_mode="HTML",
         disable_web_page_preview=True
     )
@@ -66,7 +78,7 @@ def check_links(msg: Message):
     links = get_user_links(msg.chat.id)
     bot.send_message(
         msg.chat.id,
-        f"<b>Aapke Current Set Kiye Gaye Links:</b>\n\n"
+        f"<b>Aapke Current Links (Jo abhi set hain):</b>\n\n"
         f"<b>Main:</b> {links['main'] or 'Not Set ❌'}\n"
         f"<b>Tracking:</b> {links['track'] or 'Not Set ❌'}\n"
         f"<b>Refer:</b> {links['refer'] or 'Not Set ❌'}",
@@ -74,7 +86,7 @@ def check_links(msg: Message):
         disable_web_page_preview=True
     )
 
-# ─── Hybrid Link Replacement Logic ────────────────────────────────────────
+# ─── Position-Lock Link Replacement Logic ─────────────────────────────────
 
 def replace_links_hybrid(text: str, chat_id: int) -> str:
     if not text:
@@ -83,7 +95,6 @@ def replace_links_hybrid(text: str, chat_id: int) -> str:
     links = get_user_links(chat_id)
     url_count = 0
 
-    # Clean HTML/Markdown hidden tags to pure URLs so Regex easily catches them
     text = re.sub(r'<a\s+href=["\']([^"\']*)["\'][^>]*>.*?</a>', r'\1', text, flags=re.IGNORECASE)
     text = re.sub(r'\[.*?\]\((.*?)\)', r'\1', text)
 
@@ -94,31 +105,31 @@ def replace_links_hybrid(text: str, chat_id: int) -> str:
         url_count += 1
         start_pos = match.start()
         
-        # Check context: pichle 35 characters padho
-        context = match.string[max(0, start_pos - 35):start_pos].lower()
+        context = match.string[max(0, start_pos - 40):start_pos].lower()
         original_url = match.group(0)
 
-        # 1. Keyword-Based Replacement
-        if 'track' in context:
-            return links['track'] if links['track'] else original_url
-        elif 'refer' in context or 'campaign' in context:
-            return links['refer'] if links['refer'] else original_url
-        elif 'link' in context or 'task' in context or 'register' in context:
-            return links['main'] if links['main'] else original_url
-        
-        # 2. Sequence-Based Fallback (Agar koi keyword nahi mila)
+        # RULE 1: Pehla link hamesha Main Link hoga (chahe koi bhi keyword ho)
         if url_count == 1:
             return links['main'] if links['main'] else original_url
+            
+        # RULE 2: Tracking keyword ko pakdo
+        elif 'track' in context:
+            return links['track'] if links['track'] else original_url
+            
+        # RULE 3: Refer/Campaign keyword ko pakdo
+        elif 'refer' in context or 'campaign' in context:
+            return links['refer'] if links['refer'] else original_url
+        
+        # RULE 4: Sequence Fallback (Agar keyword na mile)
         elif url_count == 2:
             return links['track'] if links['track'] else original_url
         elif url_count == 3:
             return links['refer'] if links['refer'] else original_url
         
-        return original_url # Agar 4th link hai toh waise hi chhod do
+        return original_url 
 
     new_text = re.sub(url_pattern, replacer, text)
     return new_text.strip()
-
 
 def delete_original(msg: Message):
     if not DELETE_ORIGINAL:
@@ -128,16 +139,14 @@ def delete_original(msg: Message):
     except Exception:
         pass
 
-
 def process_and_send(msg: Message, original_text: str, is_media: bool = False, **kwargs):
     links = get_user_links(msg.chat.id)
     if not any([links['main'], links['track'], links['refer']]):
-        bot.send_message(msg.chat.id, "⚠️ **Pehle apne links set karein!**\nType `/setid <number>`", parse_mode="Markdown")
+        bot.send_message(msg.chat.id, "⚠️ **Pehle apna Campaign ID set karein!**\nMenu ≡ se `/setid` dabayein.", parse_mode="Markdown")
         return
 
     cleaned_text = replace_links_hybrid(original_text, msg.chat.id)
 
-    # Media ke inline URL buttons remove karna
     reply_markup = msg.reply_markup
     if reply_markup and hasattr(reply_markup, "inline_keyboard"):
         cleaned_buttons = []
@@ -154,7 +163,6 @@ def process_and_send(msg: Message, original_text: str, is_media: bool = False, *
     try:
         if is_media:
             kwargs['caption'] = cleaned_text
-            
             if msg.photo: bot.send_photo(msg.chat.id, msg.photo[-1].file_id, **kwargs)
             elif msg.video: bot.send_video(msg.chat.id, msg.video.file_id, **kwargs)
             elif msg.document: bot.send_document(msg.chat.id, msg.document.file_id, **kwargs)
@@ -166,12 +174,11 @@ def process_and_send(msg: Message, original_text: str, is_media: bool = False, *
     except Exception as e:
         bot.send_message(msg.chat.id, f"⚠️ Error sending message: {e}")
 
-
 # ─── Handlers ─────────────────────────────────────────────────────────────
 
 @bot.message_handler(content_types=["text"])
 def handle_text(msg: Message):
-    if msg.text.startswith('/'): # Ignore commands here
+    if msg.text.startswith('/'): 
         return
     process_and_send(msg, msg.text)
 
@@ -180,7 +187,7 @@ def handle_media_msg(msg: Message):
     caption = msg.caption or msg.text or ""
     process_and_send(msg, caption, is_media=True)
 
-# ─── Flask Webhook Server for Render ──────────────────────────────────────
+# ─── Flask Webhook Server & Set Menu Commands ─────────────────────────────
 
 @app.route('/' + BOT_TOKEN, methods=['POST'])
 def getMessage():
@@ -193,11 +200,26 @@ def getMessage():
 def webhook():
     return "Link Replacer Bot is running on Render!", 200
 
+def setup_bot_menu():
+    """Menu button me commands add karne ka function"""
+    commands = [
+        BotCommand("start", "Guide padhein"),
+        BotCommand("setid", "Naya Campaign ID dalein (Interactive)"),
+        BotCommand("mylinks", "Apne current set links dekhein")
+    ]
+    try:
+        bot.set_my_commands(commands)
+        print("Telegram bot menu commands set successfully!")
+    except Exception as e:
+        print(f"Failed to set bot commands: {e}")
+
 if __name__ == "__main__":
+    setup_bot_menu()
     bot.remove_webhook()
     if WEBHOOK_URL != "URL_NOT_SET":
         bot.set_webhook(url=f"{WEBHOOK_URL}/{BOT_TOKEN}")
         print(f"Webhook set: {WEBHOOK_URL}/{BOT_TOKEN}")
+    
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
-        
+            
