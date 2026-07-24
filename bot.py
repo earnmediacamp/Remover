@@ -1,4 +1,5 @@
 import os
+import copy
 import re
 import telebot
 from telebot.types import Message, Update, BotCommand
@@ -21,23 +22,21 @@ def get_user_links(chat_id):
         USER_LINKS[chat_id] = {"main": None, "track": None, "refer": None}
     return USER_LINKS[chat_id]
 
-# ─── Bot Start & Step-by-Step Guide ───────────────────────────────────────
+# ─── Bot Start & Interactive Menu ─────────────────────────────────────────
 
 @bot.message_handler(commands=["start"])
 def cmd_start(msg: Message):
     bot.send_message(
         msg.chat.id,
         "🔗 <b>Welcome to Smart Link Replacer Bot!</b>\n\n"
-        "Yeh bot aapke forwarded messages mein automatically aapke campaign links set kar dega.\n\n"
-        "<b>👇 USE KARNE KA STEP-BY-STEP TARIQA:</b>\n\n"
-        "<b>Step 1:</b> Menu (≡) button par click karein aur <code>/setid</code> select karein.\n"
-        "<b>Step 2:</b> Bot aapse ID mangega, wahan sirf apna naya number (jaise <b>225</b>) type karke bhej dein.\n"
-        "<b>Step 3:</b> Ab apna message is bot ko forward kar dein.\n\n"
-        "✨ <i>Bas! Bot turant original links ko hata kar aapke naye links wahan fit kar dega.</i>",
+        "Yeh bot automatically aapke campaign links fit karega aur message ko attractive emojis ke sath design karega.\n\n"
+        "<b>👇 USE KARNE KA TARIQA:</b>\n"
+        "<b>Step 1:</b> Menu (≡) se <code>/setid</code> select karein.\n"
+        "<b>Step 2:</b> Apna naya Campaign ID (e.g. <b>225</b>) bhejein.\n"
+        "<b>Step 3:</b> Ab apna message is bot ko forward karein.\n\n"
+        "✨ <i>Note: Aapke chhupe hue Hyperlinks (text links) 100% safe rahenge!</i>",
         parse_mode="HTML",
     )
-
-# ─── Interactive Campaign ID Setup ────────────────────────────────────────
 
 @bot.message_handler(commands=["setid"])
 def ask_campaign_id(msg: Message):
@@ -51,13 +50,12 @@ def ask_campaign_id(msg: Message):
 
 def process_campaign_id(msg: Message):
     if not msg.text or msg.text.startswith('/'):
-        bot.send_message(msg.chat.id, "⚠️ Action cancel ho gaya. ID set karne ke liye wapas /setid dabayein.")
+        bot.send_message(msg.chat.id, "⚠️ Action cancel ho gaya. Wapas /setid dabayein.")
         return
     
     camp_id = msg.text.strip()
     links = get_user_links(msg.chat.id)
     
-    # Links setup: Main & Refer dynamic, Track static
     links["main"] = f"{BASE_DOMAIN}/camp/c/?o={camp_id}"
     links["track"] = f"{BASE_DOMAIN}/tracking"
     links["refer"] = f"{BASE_DOMAIN}/camp/refer/?o={camp_id}"
@@ -78,7 +76,7 @@ def check_links(msg: Message):
     links = get_user_links(msg.chat.id)
     bot.send_message(
         msg.chat.id,
-        f"<b>Aapke Current Links (Jo abhi set hain):</b>\n\n"
+        f"<b>Aapke Current Links:</b>\n\n"
         f"<b>Main:</b> {links['main'] or 'Not Set ❌'}\n"
         f"<b>Tracking:</b> {links['track'] or 'Not Set ❌'}\n"
         f"<b>Refer:</b> {links['refer'] or 'Not Set ❌'}",
@@ -86,74 +84,129 @@ def check_links(msg: Message):
         disable_web_page_preview=True
     )
 
-# ─── Position-Lock Link Replacement Logic ─────────────────────────────────
+# ─── Ultimate Logic: Emojis + Links + Entity Protection ───────────────────
 
-def replace_links_hybrid(text: str, chat_id: int) -> str:
+def smart_replace_and_beautify(text: str, entities: list, chat_id: int):
+    """
+    Yeh function UTF-16 offsets use karta hai (Telegram standard) taaki emoji add 
+    karne par bhi purane hyperlinks aur bold/italic formatting kabhi break na ho.
+    """
     if not text:
-        return text
-
+        return text, entities
+        
     links = get_user_links(chat_id)
-    url_count = 0
-
-    text = re.sub(r'<a\s+href=["\']([^"\']*)["\'][^>]*>.*?</a>', r'\1', text, flags=re.IGNORECASE)
-    text = re.sub(r'\[.*?\]\((.*?)\)', r'\1', text)
-
-    url_pattern = r'https?://\S+|www\.\S+'
-
-    def replacer(match):
-        nonlocal url_count
-        url_count += 1
-        start_pos = match.start()
-        
-        context = match.string[max(0, start_pos - 40):start_pos].lower()
-        original_url = match.group(0)
-
-        # RULE 1: Pehla link hamesha Main Link hoga (chahe koi bhi keyword ho)
-        if url_count == 1:
-            return links['main'] if links['main'] else original_url
+    text_utf16 = text.encode('utf-16-le')
+    adjusted_entities = copy.deepcopy(entities) if entities else []
+    
+    modifications = [] # Format: (telegram_offset, telegram_length, new_string)
+    
+    # 1. URL Replacement Rule (Find raw URLs from entities)
+    if entities:
+        url_entities = [e for e in entities if e.type == 'url']
+        url_count = 0
+        for e in url_entities:
+            url_count += 1
+            tg_offset = e.offset
+            tg_length = e.length
             
-        # RULE 2: Tracking keyword ko pakdo
-        elif 'track' in context:
-            return links['track'] if links['track'] else original_url
+            # Read context safely using bytes
+            start_byte = max(0, (tg_offset - 40) * 2)
+            context_bytes = text_utf16[start_byte : tg_offset * 2]
+            context = context_bytes.decode('utf-16-le', errors='ignore').lower()
             
-        # RULE 3: Refer/Campaign keyword ko pakdo
-        elif 'refer' in context or 'campaign' in context:
-            return links['refer'] if links['refer'] else original_url
+            original_url = text_utf16[tg_offset * 2 : (tg_offset + tg_length) * 2].decode('utf-16-le', errors='ignore')
+            
+            # Position-Locked Logic
+            if url_count == 1: new_url = links['main'] if links['main'] else original_url
+            elif 'track' in context: new_url = links['track'] if links['track'] else original_url
+            elif 'refer' in context or 'campaign' in context: new_url = links['refer'] if links['refer'] else original_url
+            elif url_count == 2: new_url = links['track'] if links['track'] else original_url
+            elif url_count == 3: new_url = links['refer'] if links['refer'] else original_url
+            else: new_url = original_url
+                
+            if new_url != original_url:
+                modifications.append((tg_offset, tg_length, new_url))
+                
+    # 2. Smart Emoji Injection Rule (Line by Line)
+    # Regex line padhega, agar keyword match hua toh line ke start me emoji append karega.
+    for match in re.finditer(r'^(.+)$', text, flags=re.MULTILINE):
+        line = match.group(1)
+        lower_line = line.lower()
+        py_start = match.start()
         
-        # RULE 4: Sequence Fallback (Agar keyword na mile)
-        elif url_count == 2:
-            return links['track'] if links['track'] else original_url
-        elif url_count == 3:
-            return links['refer'] if links['refer'] else original_url
+        # Calculate exactly where this line starts in Telegram's offset standard
+        tg_offset = len(text[:py_start].encode('utf-16-le')) // 2
         
-        return original_url 
-
-    new_text = re.sub(url_pattern, replacer, text)
-    return new_text.strip()
+        emoji = ""
+        # Check Keywords
+        if any(word in lower_line for word in ["cashback", "₹", "earn", "rs", "rupee", "paisa"]):
+            emoji = "💸 "
+        elif any(word in lower_line for word in ["register", "task", "signup", "app"]):
+            emoji = "🚀 "
+        elif any(word in lower_line for word in ["refer", "invite", "friends"]):
+            emoji = "🎁 "
+        elif any(word in lower_line for word in ["track", "journey", "step"]):
+            emoji = "📊 "
+            
+        # Agar emoji fix hua aur us line me pehle se emoji nahi hai
+        if emoji and not line.strip().startswith(('💸', '🚀', '🎁', '📊', '🔥', '👉', '✨', '👇')):
+            modifications.append((tg_offset, 0, emoji))
+            
+    # Sort all modifications left-to-right to apply them sequentially
+    modifications.sort(key=lambda x: x[0])
+    
+    # Apply modifications strictly on UTF-16 bytes (100% safe for Telegram formatting)
+    shift_tg = 0
+    final_utf16 = text_utf16
+    
+    for tg_offset, tg_length, new_str in modifications:
+        actual_start_tg = tg_offset + shift_tg
+        byte_start = actual_start_tg * 2
+        byte_len = tg_length * 2
+        
+        new_str_bytes = new_str.encode('utf-16-le')
+        new_len_tg = len(new_str_bytes) // 2
+        
+        # Swap the bytes
+        final_utf16 = final_utf16[:byte_start] + new_str_bytes + final_utf16[byte_start + byte_len:]
+        diff_tg = new_len_tg - tg_length
+        
+        # Smartly shift entities (Formatting ko update karega bina tode)
+        for ent in adjusted_entities:
+            if ent.offset > (tg_offset + tg_length - 1):
+                ent.offset += diff_tg
+            elif ent.offset <= tg_offset and (ent.offset + ent.length) >= (tg_offset + tg_length):
+                ent.length += diff_tg
+                
+        shift_tg += diff_tg
+        
+    final_text = final_utf16.decode('utf-16-le', errors='ignore')
+    return final_text, adjusted_entities
 
 def delete_original(msg: Message):
-    if not DELETE_ORIGINAL:
-        return
-    try:
-        bot.delete_message(msg.chat.id, msg.message_id)
-    except Exception:
-        pass
+    if not DELETE_ORIGINAL: return
+    try: bot.delete_message(msg.chat.id, msg.message_id)
+    except Exception: pass
 
-def process_and_send(msg: Message, original_text: str, is_media: bool = False, **kwargs):
+def process_and_send(msg: Message, is_media: bool = False, **kwargs):
     links = get_user_links(msg.chat.id)
     if not any([links['main'], links['track'], links['refer']]):
         bot.send_message(msg.chat.id, "⚠️ **Pehle apna Campaign ID set karein!**\nMenu ≡ se `/setid` dabayein.", parse_mode="Markdown")
         return
 
-    cleaned_text = replace_links_hybrid(original_text, msg.chat.id)
+    original_text = msg.caption if is_media else msg.text
+    original_entities = msg.caption_entities if is_media else msg.entities
 
+    # Process Final Text and Protected Formatting
+    cleaned_text, new_entities = smart_replace_and_beautify(original_text, original_entities, msg.chat.id)
+
+    # Inline URL button remove logic
     reply_markup = msg.reply_markup
     if reply_markup and hasattr(reply_markup, "inline_keyboard"):
         cleaned_buttons = []
         for row in reply_markup.inline_keyboard:
             cleaned_row = [btn for btn in row if not btn.url]
-            if cleaned_row:
-                cleaned_buttons.append(cleaned_row)
+            if cleaned_row: cleaned_buttons.append(cleaned_row)
         if cleaned_buttons:
             from telebot.types import InlineKeyboardMarkup
             kwargs["reply_markup"] = InlineKeyboardMarkup(cleaned_buttons)
@@ -162,13 +215,16 @@ def process_and_send(msg: Message, original_text: str, is_media: bool = False, *
 
     try:
         if is_media:
-            kwargs['caption'] = cleaned_text
+            if cleaned_text: kwargs['caption'] = cleaned_text
+            if new_entities: kwargs['caption_entities'] = new_entities
+            
             if msg.photo: bot.send_photo(msg.chat.id, msg.photo[-1].file_id, **kwargs)
             elif msg.video: bot.send_video(msg.chat.id, msg.video.file_id, **kwargs)
             elif msg.document: bot.send_document(msg.chat.id, msg.document.file_id, **kwargs)
             elif msg.animation: bot.send_animation(msg.chat.id, msg.animation.file_id, **kwargs)
         else:
-            bot.send_message(msg.chat.id, cleaned_text, disable_web_page_preview=True, **kwargs)
+            if new_entities: kwargs['entities'] = new_entities
+            bot.send_message(msg.chat.id, cleaned_text or "⚠️ Khali Message", disable_web_page_preview=True, **kwargs)
         
         delete_original(msg)
     except Exception as e:
@@ -178,16 +234,14 @@ def process_and_send(msg: Message, original_text: str, is_media: bool = False, *
 
 @bot.message_handler(content_types=["text"])
 def handle_text(msg: Message):
-    if msg.text.startswith('/'): 
-        return
-    process_and_send(msg, msg.text)
+    if msg.text.startswith('/'): return
+    process_and_send(msg, is_media=False)
 
 @bot.message_handler(content_types=["photo", "video", "document", "animation"])
 def handle_media_msg(msg: Message):
-    caption = msg.caption or msg.text or ""
-    process_and_send(msg, caption, is_media=True)
+    process_and_send(msg, is_media=True)
 
-# ─── Flask Webhook Server & Set Menu Commands ─────────────────────────────
+# ─── Flask Webhook Server & Menu Commands ─────────────────────────────────
 
 @app.route('/' + BOT_TOKEN, methods=['POST'])
 def getMessage():
@@ -197,21 +251,16 @@ def getMessage():
     return "!", 200
 
 @app.route("/")
-def webhook():
-    return "Link Replacer Bot is running on Render!", 200
+def webhook(): return "Bot is running on Render!", 200
 
 def setup_bot_menu():
-    """Menu button me commands add karne ka function"""
     commands = [
         BotCommand("start", "Guide padhein"),
         BotCommand("setid", "Naya Campaign ID dalein (Interactive)"),
         BotCommand("mylinks", "Apne current set links dekhein")
     ]
-    try:
-        bot.set_my_commands(commands)
-        print("Telegram bot menu commands set successfully!")
-    except Exception as e:
-        print(f"Failed to set bot commands: {e}")
+    try: bot.set_my_commands(commands)
+    except Exception: pass
 
 if __name__ == "__main__":
     setup_bot_menu()
@@ -222,4 +271,4 @@ if __name__ == "__main__":
     
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
-            
+    
