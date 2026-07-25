@@ -84,7 +84,7 @@ def check_links(msg: Message):
         disable_web_page_preview=True
     )
 
-# ─── Corrected Link Replacement & Smart Tracking Logic ────────────────────
+# ─── Link Replacement & Smart Tracking Logic ──────────────────────────────
 
 def smart_replace_links(text: str, entities: list, chat_id: int):
     if not text:
@@ -151,6 +151,7 @@ def smart_replace_links(text: str, entities: list, chat_id: int):
         
     final_text = final_utf16.decode('utf-16-le', errors='ignore')
     
+    # Smart Telegram Tracking Link Placement
     if "earnmediatracking" not in final_text.lower():
         matches = list(re.finditer(r'(?im)^.*refer.*earn.*$', final_text))
         
@@ -239,17 +240,21 @@ def handle_text(msg: Message):
 def handle_media_msg(msg: Message):
     process_and_send(msg, is_media=True)
 
-# ─── Flask Webhook Server & Menu Commands ─────────────────────────────────
+# ─── Flask Webhook Server & Optimized Routes for Uptime ────────────────────
 
-@app.route('/' + BOT_TOKEN, methods=['POST'])
-def getMessage():
+@app.route("/")
+def index():
+    return "OK", 200
+
+@app.route('/' + BOT_TOKEN, methods=['GET', 'POST'])
+def webhook_listener():
+    if request.method == 'GET':
+        return "Bot is Active", 200
+        
     json_string = request.get_data().decode('utf-8')
     update = Update.de_json(json_string)
     bot.process_new_updates([update])
     return "!", 200
-
-@app.route("/")
-def webhook(): return "Bot is running on Render!", 200
 
 def setup_bot_menu():
     commands = [
@@ -265,8 +270,8 @@ if __name__ == "__main__":
     bot.remove_webhook()
     if WEBHOOK_URL != "URL_NOT_SET":
         bot.set_webhook(url=f"{WEBHOOK_URL}/{BOT_TOKEN}")
-        print(f"Webhook set: {WEBHOOK_URL}/{BOT_TOKEN}") # Fixed line here
+        print(f"Webhook set: {WEBHOOK_URL}/{BOT_TOKEN}")
     
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
-    
+        
