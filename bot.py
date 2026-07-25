@@ -110,7 +110,6 @@ def smart_replace_links(text: str, entities: list, chat_id: int):
             
             original_url = text_utf16[tg_offset * 2 : (tg_offset + tg_length) * 2].decode('utf-16-le', errors='ignore')
             
-            # FIXED PRIORITY: Pehle Keywords check honge, tabhi sahi link lagega!
             if 'track' in context:
                 new_url = links['track'] if links['track'] else original_url
             elif 'refer' in context or 'campaign' in context or 'create your refer' in context:
@@ -118,7 +117,6 @@ def smart_replace_links(text: str, entities: list, chat_id: int):
             elif 'link' in context or 'task' in context or 'register' in context or 'select' in context:
                 new_url = links['main'] if links['main'] else original_url
             else:
-                # Fallback to Sequence agar koi keyword match na ho
                 if url_count == 1: new_url = links['main'] if links['main'] else original_url
                 elif url_count == 2: new_url = links['track'] if links['track'] else original_url
                 elif url_count == 3: new_url = links['refer'] if links['refer'] else original_url
@@ -153,7 +151,6 @@ def smart_replace_links(text: str, entities: list, chat_id: int):
         
     final_text = final_utf16.decode('utf-16-le', errors='ignore')
     
-    # Smart Telegram Tracking Link Placement
     if "earnmediatracking" not in final_text.lower():
         matches = list(re.finditer(r'(?im)^.*refer.*earn.*$', final_text))
         
@@ -268,7 +265,7 @@ if __name__ == "__main__":
     bot.remove_webhook()
     if WEBHOOK_URL != "URL_NOT_SET":
         bot.set_webhook(url=f"{WEBHOOK_URL}/{BOT_TOKEN}")
-        print(f"Webhook set: {WEBURL := WEBHOOK_URL}/{BOT_TOKEN}")
+        print(f"Webhook set: {WEBHOOK_URL}/{BOT_TOKEN}") # Fixed line here
     
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
