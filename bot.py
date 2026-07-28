@@ -29,12 +29,11 @@ def cmd_start(msg: Message):
     bot.send_message(
         msg.chat.id,
         "🔗 <b>Welcome to Smart Link Replacer Bot!</b>\n\n"
-        "Yeh bot automatically aapke campaign links fit karega aur Telegram Tracking link smart jagah add karega.\n\n"
+        "Yeh bot automatically aapke campaign links sahi jagah map karega aur Telegram Tracking link add karega.\n\n"
         "<b>👇 USE KARNE KA TARIQA:</b>\n"
         "<b>Step 1:</b> Menu (≡) se <code>/setid</code> select karein.\n"
-        "<b>Step 2:</b> Apna naya Campaign ID (e.g. <b>225</b>) bhejein.\n"
-        "<b>Step 3:</b> Ab apna message is bot ko forward karein.\n\n"
-        "✨ <i>Note: Hyperlinks aur formatting 100% safe rahenge!</i>",
+        "<b>Step 2:</b> Apna naya Campaign ID (e.g. <b>230</b>) bhejein.\n"
+        "<b>Step 3:</b> Ab apna message is bot ko forward karein.",
         parse_mode="HTML",
     )
 
@@ -43,7 +42,7 @@ def ask_campaign_id(msg: Message):
     sent_msg = bot.send_message(
         msg.chat.id, 
         "🔢 <b>Naya Campaign ID bhejein:</b>\n\n"
-        "Kripya sirf ID number type karein (Example: <i>225</i>)", 
+        "Kripya sirf ID number type karein (Example: <i>230</i>)", 
         parse_mode="HTML"
     )
     bot.register_next_step_handler(sent_msg, process_campaign_id)
@@ -84,7 +83,7 @@ def check_links(msg: Message):
         disable_web_page_preview=True
     )
 
-# ─── Link Replacement & Smart Tracking Logic ──────────────────────────────
+# ─── URL-Path First & Smart Mapping Logic ─────────────────────────────────
 
 def smart_replace_links(text: str, entities: list, chat_id: int):
     if not text:
@@ -109,13 +108,25 @@ def smart_replace_links(text: str, entities: list, chat_id: int):
             context = context_bytes.decode('utf-16-le', errors='ignore').lower()
             
             original_url = text_utf16[tg_offset * 2 : (tg_offset + tg_length) * 2].decode('utf-16-le', errors='ignore')
+            original_url_lower = original_url.lower()
             
-            if 'track' in context:
+            # 1. URL Path Matching (Sabse pehle check karega ki original URL kiska hai)
+            if 'camp/refer' in original_url_lower or '/refer' in original_url_lower:
+                new_url = links['refer'] if links['refer'] else original_url
+            elif 'tracker' in original_url_lower or '/tracking' in original_url_lower:
+                new_url = links['track'] if links['track'] else original_url
+            elif 'camp/c' in original_url_lower or 'c/?o=' in original_url_lower:
+                new_url = links['main'] if links['main'] else original_url
+                
+            # 2. Context-Based Matching (Agar URL path se pata na chale)
+            elif 'track' in context:
                 new_url = links['track'] if links['track'] else original_url
             elif 'refer' in context or 'campaign' in context or 'create your refer' in context:
                 new_url = links['refer'] if links['refer'] else original_url
             elif 'link' in context or 'task' in context or 'register' in context or 'select' in context:
                 new_url = links['main'] if links['main'] else original_url
+                
+            # 3. Position Fallback
             else:
                 if url_count == 1: new_url = links['main'] if links['main'] else original_url
                 elif url_count == 2: new_url = links['track'] if links['track'] else original_url
@@ -274,4 +285,4 @@ if __name__ == "__main__":
     
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port)
-        
+    
